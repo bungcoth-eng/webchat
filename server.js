@@ -405,6 +405,7 @@ io.on('connection', (socket) => {
   socket.on('share-answer', (payload) => emitToRoom('share-answer', { sdp: payload && payload.sdp }));
   socket.on('share-ice', (payload) => emitToRoom('share-ice', { candidate: payload && payload.candidate }));
   socket.on('share-stop', () => emitToRoom('share-stop', {}));
+  socket.on('share-restart-request', () => emitToRoom('share-restart', {}));
 
   // A new viewer joined: tell the current sharer to re-offer to the newcomer.
   socket.on('join', () => {

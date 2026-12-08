@@ -69,9 +69,13 @@
       <div id="shareStage" class="share-stage hidden">
         <div class="share-head">
           <span id="shareLabel">🖥️ กำลังแชร์หน้าจอ / Đang chia sẻ</span>
-          <button id="shareStopBtn" class="btn btn-decline" type="button">หยุด / Dừng</button>
+          <div class="share-actions">
+            <button id="shareRetryBtn" class="btn btn-primary" type="button" title="ลองใหม่ / Thử lại">🔄</button>
+            <button id="shareUnmuteBtn" class="btn btn-primary hidden" type="button" title="เปิดเสียง / Bật âm thanh">🔊</button>
+            <button id="shareStopBtn" class="btn btn-decline" type="button">หยุด / Dừng</button>
+          </div>
         </div>
-        <video id="shareVideo" autoplay playsinline muted></video>
+        <video id="shareVideo" autoplay playsinline></video>
       </div>
 
       <!-- Members sidebar -->

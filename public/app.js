@@ -28,6 +28,8 @@
   const shareVideo = $('shareVideo');
   const shareLabel = $('shareLabel');
   const shareStopBtn = $('shareStopBtn');
+  const shareRetryBtn = $('shareRetryBtn');
+  const shareUnmuteBtn = $('shareUnmuteBtn');
   const membersList = $('membersList');
   const membersPanel = $('membersPanel');
   const pttBtn = $('pttBtn');
@@ -562,6 +564,17 @@
 
     socket.on('share-stop', function () {
       stopRemoteShare();
+    });
+
+    // Sharer asked us to restart the connection (black screen recovery).
+    socket.on('share-restart', function () {
+      if (state.sharePeerActive || state.sharePc) {
+        stopRemoteShare();
+        setShareStatus('กำลังเชื่อมต่อใหม่... / Đang kết nối lại...');
+      }
+      if (state.shareActive) {
+        renegotiateShare();
+      }
     });
 
     // A newcomer entered the room while we are sharing: re-offer to them so
@@ -1171,23 +1184,39 @@
       }
     };
     state.sharePc.ontrack = (e) => {
-      if (shareVideo && e.streams && e.streams[0]) {
+      if (!shareVideo) return;
+      // Some browsers do not attach a stream to the track event; fall back to
+      // building one from the received track so the video is never empty.
+      if (e.streams && e.streams[0]) {
         shareVideo.srcObject = e.streams[0];
-        // Do not force muted: we want the shared tab/system audio audible.
-        showShareStage(false);
-        shareVideo.play().catch(function (err) {
-          console.warn('[share] video play blocked:', err);
-          // Retry on the next user gesture if autoplay with sound is blocked.
-          const resume = function () {
-            shareVideo.play().catch(function () {});
-            document.removeEventListener('click', resume);
-            document.removeEventListener('keydown', resume);
-          };
-          document.addEventListener('click', resume, { once: true });
-          document.addEventListener('keydown', resume, { once: true });
-        });
+      } else if (e.track) {
+        let s = shareVideo.srcObject;
+        if (!s) {
+          s = new MediaStream();
+          shareVideo.srcObject = s;
+        }
+        s.addTrack(e.track);
       }
+      showShareStage(false);
+      attemptPlay(shareVideo);
     };
+
+    function attemptPlay(video) {
+      video.play().catch(function (err) {
+        console.warn('[share] video play blocked:', err);
+        setShareStatus('แตะ 🔊 / กดเล่นเพื่อดูหน้าจอ');
+        // Browser blocked autoplay-with-sound: offer a one-tap unmute button.
+        if (shareUnmuteBtn) {
+          shareUnmuteBtn.classList.remove('hidden');
+          shareUnmuteBtn.onclick = function () {
+            video.muted = false;
+            video.play().catch(function () {});
+            shareUnmuteBtn.classList.add('hidden');
+          };
+        }
+      });
+    }
+
     state.sharePc.onconnectionstatechange = () => {
       if (state.sharePc && ['failed', 'closed', 'disconnected'].includes(state.sharePc.connectionState)) {
         if (!state.shareActive) stopRemoteShare();
@@ -1306,6 +1335,24 @@
     shareStopBtn.addEventListener('click', function () {
       if (state.shareActive) stopScreenShare();
       else stopRemoteShare();
+    });
+  }
+  if (shareRetryBtn) {
+    shareRetryBtn.addEventListener('click', function () {
+      if (state.shareActive) {
+        // Re-offer to viewers with a fresh connection.
+        if (state.socket && state.room) {
+          state.socket.emit('share-restart-request', { room: state.room });
+        }
+        renegotiateShare();
+        setShareStatus('🖥️ กำลังเชื่อมต่อใหม่ / Đang kết nối lại');
+      } else {
+        stopRemoteShare();
+        setShareStatus('รอผู้แชร์ส่งใหม่... / Chờ người chia sẻ...');
+        if (state.socket && state.room) {
+          state.socket.emit('share-restart-request', { room: state.room });
+        }
+      }
     });
   }
 
