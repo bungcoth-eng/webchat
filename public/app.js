@@ -1170,6 +1170,17 @@
     if (shareLabel) shareLabel.textContent = text || '';
   }
 
+  function setDiag(text) {
+    let el = document.getElementById('shareDiag');
+    if (!el && shareStage) {
+      el = document.createElement('div');
+      el.id = 'shareDiag';
+      el.className = 'share-diag';
+      shareStage.appendChild(el);
+    }
+    if (el) el.textContent = text || '';
+  }
+
   function showShareStage(isLocal) {
     if (!shareStage) return;
     shareStage.classList.remove('hidden');
@@ -1198,25 +1209,32 @@
         s.addTrack(e.track);
       }
       showShareStage(false);
-      attemptPlay(shareVideo);
-    };
-
-    function attemptPlay(video) {
-      video.play().catch(function (err) {
-        console.warn('[share] video play blocked:', err);
-        setShareStatus('แตะ 🔊 / กดเล่นเพื่อดูหน้าจอ');
-        // Browser blocked autoplay-with-sound: offer a one-tap unmute button.
+      // Keep the video muted so autoplay is ALWAYS allowed (a video with audio
+      // that is blocked stays a black frame). Sound is offered via the 🔊 button.
+      shareVideo.muted = true;
+      shareVideo.play().then(function () {
         if (shareUnmuteBtn) {
           shareUnmuteBtn.classList.remove('hidden');
           shareUnmuteBtn.onclick = function () {
-            video.muted = false;
-            video.play().catch(function () {});
+            shareVideo.muted = false;
+            shareVideo.play().catch(function () {});
             shareUnmuteBtn.classList.add('hidden');
           };
         }
+      }).catch(function (err) {
+        console.warn('[share] video play blocked:', err);
+        setDiag('วิดีโอถูกบล็อก — กดที่จอเพื่อเล่น');
       });
-    }
+    };
 
+    state.sharePc.oniceconnectionstatechange = () => {
+      if (!state.sharePc) return;
+      const st = state.sharePc.iceConnectionState;
+      setDiag('การเชื่อมต่อ: ' + st);
+      if (st === 'failed') {
+        setDiag('เชื่อมต่อไม่ติด (failed) — กด 🔄 ลองใหม่');
+      }
+    };
     state.sharePc.onconnectionstatechange = () => {
       if (state.sharePc && ['failed', 'closed', 'disconnected'].includes(state.sharePc.connectionState)) {
         if (!state.shareActive) stopRemoteShare();
