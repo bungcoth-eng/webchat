@@ -80,10 +80,14 @@
 
       <div class="composer">
         <div class="composer-row">
+          <button id="imgBtn" class="btn btn-icon" type="button" title="ส่งภาพ / Gửi ảnh">🖼️</button>
+          <button id="camBtn" class="btn btn-icon" type="button" title="ถ่ายภาพ / Chụp ảnh">📷</button>
           <input id="messageInput" class="text-input" type="text" maxlength="2000"
                  placeholder="พิมพ์ข้อความ... / Nhập tin nhắn..." autocomplete="off" />
           <button id="sendBtn" class="btn btn-primary">ส่ง / Gửi</button>
         </div>
+        <input id="imgFile" type="file" accept="image/*" class="hidden" />
+        <input id="camFile" type="file" accept="image/*" capture="environment" class="hidden" />
         <div class="ptt-row">
           <button id="pttBtn" class="ptt-btn" type="button"
                   aria-label="กดค้างเพื่อพูด / Nhấn giữ để nói">

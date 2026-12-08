@@ -19,6 +19,10 @@
   const messagesEl = $('messages');
   const messageInput = $('messageInput');
   const sendBtn = $('sendBtn');
+  const imgBtn = $('imgBtn');
+  const camBtn = $('camBtn');
+  const imgFile = $('imgFile');
+  const camFile = $('camFile');
   const pttBtn = $('pttBtn');
   const pttLabel = $('pttLabel');
   const soundToggle = $('soundToggle');
@@ -463,6 +467,12 @@
       // Keep the online count simple: refresh from server via join broadcast.
     });
 
+    socket.on('image', function (payload) {
+      if (!payload || !payload.id) return;
+      if (payload.from === state.nick) return; // already shown locally on upload
+      showImage(payload.id, payload.from || '?', false);
+    });
+
     socket.on('online', function (count) {
       if (typeof count === 'number') {
         state.online = count;
@@ -593,6 +603,64 @@
   sendBtn.addEventListener('click', sendText);
   messageInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') sendText();
+  });
+
+  // ------------------------------------------------------------------
+  // Send image (file picker or camera capture)
+  // ------------------------------------------------------------------
+  function showImage(id, from, isMine) {
+    const wrap = document.createElement('div');
+    wrap.className = 'msg ' + (isMine ? 'me' : 'other');
+    if (from) {
+      const meta = document.createElement('div');
+      meta.className = 'msg-meta';
+      meta.textContent = from;
+      wrap.appendChild(meta);
+    }
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble bubble-img';
+    const img = document.createElement('img');
+    img.src = '/image/' + encodeURIComponent(id);
+    img.alt = 'image';
+    img.loading = 'lazy';
+    bubble.appendChild(img);
+    wrap.appendChild(bubble);
+    messagesEl.appendChild(wrap);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function uploadImage(file) {
+    if (!file || !state.socket || !state.room) return;
+    if (!/^image\//.test(file.type)) return;
+    fetch('/image', {
+      method: 'POST',
+      headers: { 'Content-Type': file.type },
+      body: file,
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error('upload failed ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        if (data && data.id) {
+          state.socket.emit('image', { room: state.room, id: data.id });
+          showImage(data.id, state.nick, true);
+        }
+      })
+      .catch(function (err) {
+        console.warn('[image] upload failed:', err);
+      });
+  }
+
+  imgBtn.addEventListener('click', () => imgFile.click());
+  camBtn.addEventListener('click', () => camFile.click());
+  imgFile.addEventListener('change', () => {
+    if (imgFile.files && imgFile.files[0]) uploadImage(imgFile.files[0]);
+    imgFile.value = '';
+  });
+  camFile.addEventListener('change', () => {
+    if (camFile.files && camFile.files[0]) uploadImage(camFile.files[0]);
+    camFile.value = '';
   });
 
   // ------------------------------------------------------------------

@@ -27,6 +27,10 @@ const roomHistory = new Map();
 // translated as common words.
 const roomNicks = new Map();
 
+// In-memory image store: id -> { buf, ct, expires }
+const imageStore = new Map();
+const IMAGE_TTL_MS = 60 * 60 * 1000; // 1 hour
+
 function getRoomNicks(room) {
   const set = roomNicks.get(room);
   return set ? Array.from(set) : [];
@@ -263,6 +267,54 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.get('/translate', proxyTranslate);
 app.get('/tts', proxyTts);
 
+// --- Image store (chat photo uploads) ---
+const IMAGE_MAX_BYTES = 8 * 1024 * 1024; // 8 MB
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+app.post('/image', (req, res) => {
+  const ctRaw = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const ct = IMAGE_TYPES.has(ctRaw) ? ctRaw : null;
+  if (!ct) {
+    return res.status(415).json({ error: 'Unsupported image type' });
+  }
+  const chunks = [];
+  let size = 0;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size > IMAGE_MAX_BYTES) {
+      res.status(413).json({ error: 'Image too large' });
+      req.destroy();
+      return;
+    }
+    chunks.push(c);
+  });
+  req.on('end', () => {
+    if (size === 0) {
+      return res.status(400).json({ error: 'Empty image' });
+    }
+    const id = require('crypto').randomBytes(16).toString('hex');
+    imageStore.set(id, { buf: Buffer.concat(chunks), ct, expires: Date.now() + IMAGE_TTL_MS });
+    const now = Date.now();
+    for (const [k, v] of imageStore) {
+      if (v.expires < now) imageStore.delete(k);
+    }
+    res.json({ id });
+  });
+  req.on('error', () => res.status(400).json({ error: 'Bad request' }));
+});
+
+app.get('/image/:id', (req, res) => {
+  const entry = imageStore.get(req.params.id);
+  if (!entry || entry.expires < Date.now()) {
+    imageStore.delete(req.params.id);
+    return res.status(404).json({ error: 'Image not found or expired' });
+  }
+  res.setHeader('Content-Type', entry.ct);
+  res.setHeader('Content-Length', entry.buf.length);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.end(entry.buf);
+});
+
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
@@ -316,6 +368,13 @@ io.on('connection', (socket) => {
   socket.on('ice', (payload) => emitToRoom('ice', { candidate: payload && payload.candidate }));
   socket.on('call-end', () => emitToRoom('call-end', {}));
   socket.on('call-decline', () => emitToRoom('call-decline', {}));
+
+  // Relay an uploaded image id to the room (verified to exist).
+  socket.on('image', (payload) => {
+    const id = String(payload && payload.id || '').trim().slice(0, 64);
+    if (!id || !imageStore.has(id)) return;
+    emitToRoom('image', { id });
+  });
 
   async function handleMessage(socket, payload, isVoice) {
     const room = currentRoom || String(payload && payload.room || '').trim().slice(0, 64) || 'lobby';
