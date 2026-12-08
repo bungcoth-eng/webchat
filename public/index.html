@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebChat — Thai ⇄ Việt</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="icon" href="data:," />
+</head>
+<body>
+  <div id="app">
+
+    <header id="topbar">
+      <div class="brand">
+        <span class="brand-icon">💬</span>
+        <span class="brand-title">WebChat</span>
+        <span class="brand-sub">ไทย ⇄ Tiếng Việt</span>
+      </div>
+      <button id="soundToggle" class="sound-toggle" title="ปิดเสียง / Mute sound">🔊</button>
+    </header>
+
+    <!-- Join screen -->
+    <section id="joinScreen" class="screen">
+      <div class="join-card">
+        <h1>ยินดีต้อนรับ / Chào mừng</h1>
+        <p class="join-sub">พิมพ์รหัสห้องเพื่อเริ่มคุย / Nhập mã phòng để bắt đầu</p>
+
+        <label class="field-label" for="roomInput">ห้อง / Phòng</label>
+        <input id="roomInput" class="text-input" type="text" maxlength="64"
+               placeholder="เช่น A123 / ví dụ: A123" autocomplete="off" />
+        <div class="field-row">
+          <div class="field-col">
+            <label class="field-label" for="nickInput">ชื่อ / Tên</label>
+            <input id="nickInput" class="text-input" type="text" maxlength="32"
+                   placeholder="ชื่อเล่น / Biệt danh" autocomplete="off" />
+          </div>
+          <div class="field-col">
+            <label class="field-label" for="langSelect">ภาษาที่พูด / Ngôn ngữ</label>
+            <select id="langSelect" class="text-input">
+              <option value="th" selected>ไทย (TH)</option>
+              <option value="vi">Tiếng Việt (VN)</option>
+            </select>
+          </div>
+        </div>
+
+        <button id="joinBtn" class="btn btn-primary btn-block">เข้าร่วม / Tham gia</button>
+
+        <div id="chromeBanner" class="banner hidden">
+          ใช้ Chrome เพื่อพูดคุยด้วยเสียง / Use Chrome for voice
+        </div>
+
+        <div id="joinError" class="error hidden"></div>
+      </div>
+    </section>
+
+    <!-- Chat screen -->
+    <section id="chatScreen" class="screen hidden">
+      <div class="chat-head">
+        <span id="roomLabel" class="room-label"></span>
+        <div class="chat-head-right">
+          <span id="callStatus" class="call-status"></span>
+          <button id="callBtn" class="call-btn" type="button" title="โทร / Gọi">📞</button>
+          <span id="onlineCount" class="online-count"></span>
+        </div>
+      </div>
+
+      <!-- Incoming call overlay -->
+      <div id="incoming" class="incoming-overlay hidden">
+        <div class="incoming-card">
+          <div class="incoming-icon">📞</div>
+          <div id="incomingText" class="incoming-text"></div>
+          <div class="incoming-actions">
+            <button id="acceptCall" class="btn btn-accept">รับสาย / Accept</button>
+            <button id="declineCall" class="btn btn-decline">ปฏิเสธ / Decline</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="messages" class="messages"></div>
+
+      <div class="composer">
+        <div class="composer-row">
+          <input id="messageInput" class="text-input" type="text" maxlength="2000"
+                 placeholder="พิมพ์ข้อความ... / Nhập tin nhắn..." autocomplete="off" />
+          <button id="sendBtn" class="btn btn-primary">ส่ง / Gửi</button>
+        </div>
+        <div class="ptt-row">
+          <button id="pttBtn" class="ptt-btn" type="button"
+                  aria-label="กดค้างเพื่อพูด / Nhấn giữ để nói">
+            <span class="ptt-icon">🎤</span>
+            <span id="pttLabel" class="ptt-label">กดค้างเพื่อพูด / Nhấn giữ để nói</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <audio id="ttsAudio" preload="auto"></audio>
+  <audio id="remoteAudio" autoplay></audio>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
