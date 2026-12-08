@@ -23,6 +23,13 @@
   const camBtn = $('camBtn');
   const imgFile = $('imgFile');
   const camFile = $('camFile');
+  const shareBtn = $('shareBtn');
+  const shareStage = $('shareStage');
+  const shareVideo = $('shareVideo');
+  const shareLabel = $('shareLabel');
+  const shareStopBtn = $('shareStopBtn');
+  const membersList = $('membersList');
+  const membersPanel = $('membersPanel');
   const pttBtn = $('pttBtn');
   const pttLabel = $('pttLabel');
   const soundToggle = $('soundToggle');
@@ -61,6 +68,13 @@
     callRecogActive: false,
     callSendBusy: false,
     ringTimer: null,
+    // Screen share state
+    shareActive: false,
+    shareStream: null,
+    sharePc: null,
+    sharePeerActive: false,
+    // Typing indicator state
+    typingUsers: {},
   };
 
   // ------------------------------------------------------------------
@@ -478,6 +492,66 @@
         state.online = count;
         onlineCount.textContent = '👥 ' + count + ' online';
       }
+    });
+
+    socket.on('members', function (list) {
+      renderMembers(Array.isArray(list) ? list : []);
+    });
+
+    // --- Typing indicator ---
+    socket.on('typing', function (payload) {
+      if (!payload || !payload.from) return;
+      const who = payload.from;
+      if (payload.typing) {
+        state.typingUsers[who] = Date.now();
+      } else {
+        delete state.typingUsers[who];
+      }
+      renderTyping();
+    });
+
+    // --- Screen share signaling ---
+    socket.on('share-start', function (payload) {
+      state.sharePeerActive = !!(payload && payload.from);
+      if (state.sharePeerActive) setShareStatus(payload.from + ' กำลังแชร์หน้าจอ...');
+    });
+
+    socket.on('share-offer', async function (payload) {
+      if (!payload || !payload.sdp) return;
+      if (state.shareActive) return; // already sharing ourselves
+      state.sharePeerActive = true;
+      state.sharePc = new RTCPeerConnection(RTC_CONFIG);
+      attachSharePcHandlers();
+      try {
+        await state.sharePc.setRemoteDescription(payload.sdp);
+        const answer = await state.sharePc.createAnswer();
+        await state.sharePc.setLocalDescription(answer);
+        socket.emit('share-answer', { room: state.room, sdp: state.sharePc.localDescription });
+        showShareStage(false);
+        setShareStatus(payload.from + ' กำลังแชร์หน้าจอ...');
+      } catch (e) {
+        console.error('[share] answer failed:', e);
+      }
+    });
+
+    socket.on('share-answer', async function (payload) {
+      if (!payload || !payload.sdp || !state.sharePc) return;
+      try {
+        await state.sharePc.setRemoteDescription(payload.sdp);
+      } catch (e) {
+        console.error('[share] setRemoteDescription failed:', e);
+      }
+    });
+
+    socket.on('share-ice', function (payload) {
+      if (!payload || !payload.candidate || !state.sharePc) return;
+      if (state.sharePc.remoteDescription) {
+        state.sharePc.addIceCandidate(payload.candidate).catch(function () {});
+      }
+    });
+
+    socket.on('share-stop', function () {
+      stopRemoteShare();
     });
 
     // --- WebRTC call signaling ---
@@ -953,6 +1027,223 @@
   });
 
   // Socket call events are registered in connectSocket().
+
+  // ------------------------------------------------------------------
+  // Members list
+  // ------------------------------------------------------------------
+  function renderMembers(list) {
+    if (!membersList) return;
+    membersList.innerHTML = '';
+    for (const m of list) {
+      const li = document.createElement('li');
+      li.className = 'member' + (m.nick === state.nick ? ' me' : '');
+      const dot = document.createElement('span');
+      dot.className = 'member-dot';
+      const name = document.createElement('span');
+      name.textContent = m.nick;
+      li.appendChild(dot);
+      li.appendChild(name);
+      membersList.appendChild(li);
+    }
+    onlineCount.textContent = '👥 ' + list.length + ' online';
+  }
+
+  // ------------------------------------------------------------------
+  // Typing indicator
+  // ------------------------------------------------------------------
+  function renderTyping() {
+    const now = Date.now();
+    for (const who of Object.keys(state.typingUsers)) {
+      if (now - state.typingUsers[who] > 4000) delete state.typingUsers[who];
+    }
+    const names = Object.keys(state.typingUsers);
+    let el = document.getElementById('typingBar');
+    if (!names.length) {
+      if (el) el.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'typingBar';
+      el.className = 'typing-bar';
+      messagesEl.parentElement.insertBefore(el, messagesEl.nextSibling);
+    }
+    el.textContent = names.join(', ') + ' กำลังพิมพ์...';
+  }
+
+  // Send typing state (throttled by the caller via lastTypingSent).
+  let lastTypingSent = 0;
+  function emitTyping() {
+    if (!state.socket || !state.room) return;
+    const now = Date.now();
+    if (now - lastTypingSent < 1200) return;
+    lastTypingSent = now;
+    state.socket.emit('typing', { room: state.room, typing: true });
+    clearTimeout(state.typingStopTimer);
+    state.typingStopTimer = setTimeout(function () {
+      if (state.socket && state.room) {
+        state.socket.emit('typing', { room: state.room, typing: false });
+      }
+      lastTypingSent = 0;
+    }, 1500);
+  }
+
+  // Refresh the typing bar so stale names disappear.
+  setInterval(renderTyping, 1500);
+
+  // ------------------------------------------------------------------
+  // Screen share (60fps, high quality, WITH system/tab audio)
+  // ------------------------------------------------------------------
+  function setShareStatus(text) {
+    if (shareLabel) shareLabel.textContent = text || '';
+  }
+
+  function showShareStage(isLocal) {
+    if (!shareStage) return;
+    shareStage.classList.remove('hidden');
+    if (isLocal) setShareStatus('🖥️ กำลังแชร์หน้าจอ / Đang chia sẻ');
+  }
+
+  function attachSharePcHandlers() {
+    if (!state.sharePc) return;
+    state.sharePc.onicecandidate = (e) => {
+      if (e.candidate && state.socket) {
+        state.socket.emit('share-ice', { room: state.room, candidate: e.candidate });
+      }
+    };
+    state.sharePc.ontrack = (e) => {
+      if (shareVideo && e.streams && e.streams[0]) {
+        shareVideo.srcObject = e.streams[0];
+        shareVideo.muted = false;
+        showShareStage(false);
+        shareVideo.play().catch(function () {});
+      }
+    };
+    state.sharePc.onconnectionstatechange = () => {
+      if (state.sharePc && ['failed', 'closed', 'disconnected'].includes(state.sharePc.connectionState)) {
+        if (!state.shareActive) stopRemoteShare();
+      }
+    };
+  }
+
+  async function startScreenShare() {
+    if (state.shareActive) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      alert('เบราว์เซอร์นี้ไม่รองรับแชร์หน้าจอ / Browser does not support screen sharing');
+      return;
+    }
+    try {
+      // 60fps + high quality; include tab/system audio where the browser allows.
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          frameRate: { ideal: 60, max: 60 },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+        systemAudio: 'include',
+      });
+      state.shareStream = stream;
+      state.shareActive = true;
+      shareBtn.classList.add('in-call');
+
+      // Show local preview
+      if (shareVideo) {
+        shareVideo.srcObject = stream;
+        shareVideo.muted = true;
+        showShareStage(true);
+      }
+
+      // If the user stops sharing via the browser bar, clean up.
+      stream.getVideoTracks()[0].onended = () => stopScreenShare();
+
+      if (state.socket && state.room) {
+        state.socket.emit('share-start', { room: state.room });
+      }
+      state.sharePc = new RTCPeerConnection(RTC_CONFIG);
+      attachSharePcHandlers();
+      stream.getTracks().forEach((t) => state.sharePc.addTrack(t, stream));
+      const offer = await state.sharePc.createOffer();
+      await state.sharePc.setLocalDescription(offer);
+      if (state.socket && state.room) {
+        state.socket.emit('share-offer', { room: state.room, sdp: state.sharePc.localDescription });
+      }
+    } catch (e) {
+      if (e && e.name !== 'NotAllowedError') {
+        console.warn('[share] start failed:', e);
+      }
+      state.shareActive = false;
+      shareBtn.classList.remove('in-call');
+    }
+  }
+
+  function stopScreenShare() {
+    if (state.shareStream) {
+      state.shareStream.getTracks().forEach((t) => t.stop());
+    }
+    state.shareStream = null;
+    state.shareActive = false;
+    shareBtn.classList.remove('in-call');
+    if (state.sharePc) {
+      try { state.sharePc.close(); } catch (e) {}
+      state.sharePc = null;
+    }
+    if (state.socket && state.room) {
+      state.socket.emit('share-stop', { room: state.room });
+    }
+    if (shareStage) shareStage.classList.add('hidden');
+    if (shareVideo) shareVideo.srcObject = null;
+  }
+
+  function stopRemoteShare() {
+    state.sharePeerActive = false;
+    if (state.sharePc && !state.shareActive) {
+      try { state.sharePc.close(); } catch (e) {}
+      state.sharePc = null;
+    }
+    if (!state.shareActive) {
+      if (shareStage) shareStage.classList.add('hidden');
+      if (shareVideo) shareVideo.srcObject = null;
+    }
+  }
+
+  if (shareBtn) {
+    shareBtn.addEventListener('click', function () {
+      if (state.shareActive) stopScreenShare();
+      else startScreenShare();
+    });
+  }
+  if (shareStopBtn) {
+    shareStopBtn.addEventListener('click', function () {
+      if (state.shareActive) stopScreenShare();
+      else stopRemoteShare();
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Paste images (Ctrl+V) into the chat
+  // ------------------------------------------------------------------
+  document.addEventListener('paste', function (e) {
+    if (!state.room) return;
+    const items = (e.clipboardData && e.clipboardData.items) || [];
+    for (const item of items) {
+      if (item.type && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          uploadImage(file);
+          return;
+        }
+      }
+    }
+  });
+
+  // Emit typing while the user writes.
+  messageInput.addEventListener('input', emitTyping);
 
   // ------------------------------------------------------------------
   // Init

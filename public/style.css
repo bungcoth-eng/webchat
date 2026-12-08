@@ -246,6 +246,101 @@ select.text-input {
   border-radius: 8px;
 }
 
+/* ---------------- members panel ---------------- */
+
+.members-panel {
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+
+.members-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.members-list {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.member {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--bubble-border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 13px;
+}
+
+.member.me {
+  border-color: var(--accent);
+  background: rgba(79, 70, 229, 0.25);
+}
+
+.member-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+}
+
+/* ---------------- screen share stage ---------------- */
+
+.share-btn {
+  background: var(--accent);
+  border-color: var(--accent-hover);
+}
+
+.share-stage {
+  background: #000;
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.share-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-2);
+  font-size: 13px;
+}
+
+.share-head .btn-decline {
+  padding: 5px 12px;
+  font-size: 13px;
+}
+
+#shareVideo {
+  display: block;
+  width: 100%;
+  max-height: 46vh;
+  background: #000;
+}
+
+/* ---------------- typing indicator ---------------- */
+
+.typing-bar {
+  font-size: 12px;
+  color: var(--muted);
+  font-style: italic;
+  padding: 2px 8px 4px;
+}
+
 .banner {
   margin-top: 16px;
   background: rgba(234, 179, 8, 0.15);

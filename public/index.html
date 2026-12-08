@@ -59,10 +59,26 @@
         <span id="roomLabel" class="room-label"></span>
         <div class="chat-head-right">
           <span id="callStatus" class="call-status"></span>
+          <button id="shareBtn" class="call-btn share-btn" type="button" title="แชร์หน้าจอ / Chia sẻ màn hình">🖥️</button>
           <button id="callBtn" class="call-btn" type="button" title="โทร / Gọi">📞</button>
           <span id="onlineCount" class="online-count"></span>
         </div>
       </div>
+
+      <!-- Screen share stage -->
+      <div id="shareStage" class="share-stage hidden">
+        <div class="share-head">
+          <span id="shareLabel">🖥️ กำลังแชร์หน้าจอ / Đang chia sẻ</span>
+          <button id="shareStopBtn" class="btn btn-decline" type="button">หยุด / Dừng</button>
+        </div>
+        <video id="shareVideo" autoplay playsinline muted></video>
+      </div>
+
+      <!-- Members sidebar -->
+      <aside id="membersPanel" class="members-panel">
+        <div class="members-title">สมาชิกในห้อง / Thành viên</div>
+        <ul id="membersList" class="members-list"></ul>
+      </aside>
 
       <!-- Incoming call overlay -->
       <div id="incoming" class="incoming-overlay hidden">

@@ -53,6 +53,32 @@ function removeRoomNick(room, nick) {
   }
 }
 
+// Live room members: room -> Map(socketId -> nick)
+const roomMembers = new Map();
+
+function addMember(room, id, nick) {
+  let m = roomMembers.get(room);
+  if (!m) {
+    m = new Map();
+    roomMembers.set(room, m);
+  }
+  m.set(id, nick);
+}
+
+function removeMember(room, id) {
+  const m = roomMembers.get(room);
+  if (m) {
+    m.delete(id);
+    if (m.size === 0) roomMembers.delete(room);
+  }
+}
+
+function memberList(room) {
+  const m = roomMembers.get(room);
+  if (!m) return [];
+  return Array.from(m.entries()).map(([id, nick]) => ({ id, nick }));
+}
+
 function appendHistory(room, msg) {
   let list = roomHistory.get(room);
   if (!list) {
@@ -334,6 +360,8 @@ io.on('connection', (socket) => {
     if (currentRoom) {
       socket.leave(currentRoom);
       if (currentNick) removeRoomNick(currentRoom, currentNick);
+      removeMember(currentRoom, socket.id);
+      io.to(currentRoom).emit('members', memberList(currentRoom));
       socket.to(currentRoom).emit('sys', {
         room: currentRoom,
         text: `${currentNick} left the room`,
@@ -344,10 +372,12 @@ io.on('connection', (socket) => {
     currentNick = nick;
     socket.join(room);
     addRoomNick(room, nick);
+    addMember(room, socket.id, nick);
 
     console.log(`[join] ${nick} joined room "${room}" (socket ${socket.id})`);
     socket.emit('sys', { room, text: `You joined room "${room}"` });
     socket.to(room).emit('sys', { room, text: `${nick} joined the room` });
+    io.to(room).emit('members', memberList(room));
 
     // Send stored history to the joining socket only.
     socket.emit('history', { room, messages: getHistory(room) });
@@ -369,11 +399,28 @@ io.on('connection', (socket) => {
   socket.on('call-end', () => emitToRoom('call-end', {}));
   socket.on('call-decline', () => emitToRoom('call-decline', {}));
 
+  // --- Screen share signaling (WebRTC) ---
+  socket.on('share-start', () => emitToRoom('share-start', {}));
+  socket.on('share-offer', (payload) => emitToRoom('share-offer', { sdp: payload && payload.sdp }));
+  socket.on('share-answer', (payload) => emitToRoom('share-answer', { sdp: payload && payload.sdp }));
+  socket.on('share-ice', (payload) => emitToRoom('share-ice', { candidate: payload && payload.candidate }));
+  socket.on('share-stop', () => emitToRoom('share-stop', {}));
+
   // Relay an uploaded image id to the room (verified to exist).
   socket.on('image', (payload) => {
     const id = String(payload && payload.id || '').trim().slice(0, 64);
     if (!id || !imageStore.has(id)) return;
     emitToRoom('image', { id });
+  });
+
+  // Typing indicator relay (sender excluded).
+  socket.on('typing', (payload) => {
+    const room = currentRoom || 'lobby';
+    if (!socket.rooms.has(room)) return;
+    socket.to(room).emit('typing', {
+      from: currentNick || 'anonymous',
+      typing: !!(payload && payload.typing),
+    });
   });
 
   async function handleMessage(socket, payload, isVoice) {
@@ -419,6 +466,8 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     if (currentRoom) {
       if (currentNick) removeRoomNick(currentRoom, currentNick);
+      removeMember(currentRoom, socket.id);
+      io.to(currentRoom).emit('members', memberList(currentRoom));
       console.log(`[leave] ${currentNick} left room "${currentRoom}" (socket ${socket.id})`);
       socket.to(currentRoom).emit('sys', {
         room: currentRoom,
