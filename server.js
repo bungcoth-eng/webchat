@@ -406,6 +406,11 @@ io.on('connection', (socket) => {
   socket.on('share-ice', (payload) => emitToRoom('share-ice', { candidate: payload && payload.candidate }));
   socket.on('share-stop', () => emitToRoom('share-stop', {}));
 
+  // A new viewer joined: tell the current sharer to re-offer to the newcomer.
+  socket.on('join', () => {
+    socket.to(currentRoom || 'lobby').emit('viewer-joined', { from: currentNick });
+  });
+
   // Relay an uploaded image id to the room (verified to exist).
   socket.on('image', (payload) => {
     const id = String(payload && payload.id || '').trim().slice(0, 64);

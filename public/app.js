@@ -73,6 +73,9 @@
     shareStream: null,
     sharePc: null,
     sharePeerActive: false,
+    sharePendingIce: [],
+    // Pending ICE for the voice call (queued until remoteDescription exists)
+    callPendingIce: [],
     // Typing indicator state
     typingUsers: {},
   };
@@ -520,6 +523,7 @@
       if (!payload || !payload.sdp) return;
       if (state.shareActive) return; // already sharing ourselves
       state.sharePeerActive = true;
+      state.sharePendingIce = [];
       state.sharePc = new RTCPeerConnection(RTC_CONFIG);
       attachSharePcHandlers();
       try {
@@ -529,6 +533,7 @@
         socket.emit('share-answer', { room: state.room, sdp: state.sharePc.localDescription });
         showShareStage(false);
         setShareStatus(payload.from + ' กำลังแชร์หน้าจอ...');
+        flushShareIce();
       } catch (e) {
         console.error('[share] answer failed:', e);
       }
@@ -538,20 +543,33 @@
       if (!payload || !payload.sdp || !state.sharePc) return;
       try {
         await state.sharePc.setRemoteDescription(payload.sdp);
+        flushShareIce();
       } catch (e) {
         console.error('[share] setRemoteDescription failed:', e);
       }
     });
 
     socket.on('share-ice', function (payload) {
-      if (!payload || !payload.candidate || !state.sharePc) return;
+      if (!payload || !payload.candidate) return;
+      if (!state.sharePc) return;
       if (state.sharePc.remoteDescription) {
         state.sharePc.addIceCandidate(payload.candidate).catch(function () {});
+      } else {
+        // Queue until remote description is ready, otherwise the candidate is lost.
+        state.sharePendingIce.push(payload.candidate);
       }
     });
 
     socket.on('share-stop', function () {
       stopRemoteShare();
+    });
+
+    // A newcomer entered the room while we are sharing: re-offer to them so
+    // they can see the live stream too.
+    socket.on('viewer-joined', function () {
+      if (state.shareActive) {
+        renegotiateShare();
+      }
     });
 
     // --- WebRTC call signaling ---
@@ -577,6 +595,7 @@
       if (!state.pc) return;
       state.pc.setRemoteDescription(payload.sdp)
         .then(function () {
+          flushCallIce();
           enterActiveCall();
         })
         .catch(function (err) {
@@ -591,6 +610,8 @@
         state.pc.addIceCandidate(payload.candidate).catch(function (err) {
           console.warn('[call] addIceCandidate:', err);
         });
+      } else {
+        state.callPendingIce.push(payload.candidate);
       }
     });
 
@@ -767,12 +788,50 @@
   // ------------------------------------------------------------------
   // Voice call (WebRTC) with hands-free live translation
   // ------------------------------------------------------------------
+  // STUN alone cannot traverse strict/symmetric NAT (common across countries
+  // and carriers). A public TURN relay is required as a fallback so peers can
+  // always connect. This one is a free public test server.
   const RTC_CONFIG = {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.relay.metered.ca:80' },
+      {
+        urls: 'turn:openrelay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
     ],
+    iceCandidatePoolSize: 4,
   };
+
+  function flushShareIce() {
+    if (!state.sharePc || !state.sharePc.remoteDescription) return;
+    const pending = state.sharePendingIce || [];
+    state.sharePendingIce = [];
+    for (const c of pending) {
+      state.sharePc.addIceCandidate(c).catch(function () {});
+    }
+  }
+
+  function flushCallIce() {
+    if (!state.pc || !state.pc.remoteDescription) return;
+    const pending = state.callPendingIce || [];
+    state.callPendingIce = [];
+    for (const c of pending) {
+      state.pc.addIceCandidate(c).catch(function () {});
+    }
+  }
 
   function setCallUi() {
     const inCall = state.call === 'calling' || state.call === 'ringing' || state.call === 'active';
@@ -1114,9 +1173,19 @@
     state.sharePc.ontrack = (e) => {
       if (shareVideo && e.streams && e.streams[0]) {
         shareVideo.srcObject = e.streams[0];
-        shareVideo.muted = false;
+        // Do not force muted: we want the shared tab/system audio audible.
         showShareStage(false);
-        shareVideo.play().catch(function () {});
+        shareVideo.play().catch(function (err) {
+          console.warn('[share] video play blocked:', err);
+          // Retry on the next user gesture if autoplay with sound is blocked.
+          const resume = function () {
+            shareVideo.play().catch(function () {});
+            document.removeEventListener('click', resume);
+            document.removeEventListener('keydown', resume);
+          };
+          document.addEventListener('click', resume, { once: true });
+          document.addEventListener('keydown', resume, { once: true });
+        });
       }
     };
     state.sharePc.onconnectionstatechange = () => {
@@ -1164,14 +1233,7 @@
       if (state.socket && state.room) {
         state.socket.emit('share-start', { room: state.room });
       }
-      state.sharePc = new RTCPeerConnection(RTC_CONFIG);
-      attachSharePcHandlers();
-      stream.getTracks().forEach((t) => state.sharePc.addTrack(t, stream));
-      const offer = await state.sharePc.createOffer();
-      await state.sharePc.setLocalDescription(offer);
-      if (state.socket && state.room) {
-        state.socket.emit('share-offer', { room: state.room, sdp: state.sharePc.localDescription });
-      }
+      await buildShareOffer();
     } catch (e) {
       if (e && e.name !== 'NotAllowedError') {
         console.warn('[share] start failed:', e);
@@ -1179,6 +1241,29 @@
       state.shareActive = false;
       shareBtn.classList.remove('in-call');
     }
+  }
+
+  // (Re)create the peer connection and send a fresh offer to viewers.
+  async function buildShareOffer() {
+    if (!state.shareActive || !state.shareStream) return;
+    if (state.sharePc) {
+      try { state.sharePc.close(); } catch (e) {}
+    }
+    state.sharePendingIce = [];
+    state.sharePc = new RTCPeerConnection(RTC_CONFIG);
+    attachSharePcHandlers();
+    state.shareStream.getTracks().forEach((t) => state.sharePc.addTrack(t, state.shareStream));
+    const offer = await state.sharePc.createOffer();
+    await state.sharePc.setLocalDescription(offer);
+    if (state.socket && state.room) {
+      state.socket.emit('share-offer', { room: state.room, sdp: state.sharePc.localDescription });
+    }
+  }
+
+  function renegotiateShare() {
+    buildShareOffer().catch(function (e) {
+      console.warn('[share] renegotiate failed:', e);
+    });
   }
 
   function stopScreenShare() {
