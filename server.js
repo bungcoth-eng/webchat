@@ -346,7 +346,11 @@ app.use((req, res) => {
 });
 
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 64 * 1024 });
+const io = new Server(server, {
+  maxHttpBufferSize: 3 * 1024 * 1024,
+  pingInterval: 10000,
+  pingTimeout: 20000,
+});
 
 io.on('connection', (socket) => {
   let currentRoom = null;
@@ -407,7 +411,25 @@ io.on('connection', (socket) => {
   socket.on('share-stop', () => emitToRoom('share-stop', {}));
   socket.on('share-restart-request', () => emitToRoom('share-restart', {}));
 
-  // A new viewer joined: tell the current sharer to re-offer to the newcomer.
+  // --- Frame-relay screen share (works through any NAT; no WebRTC needed) ---
+  socket.on('frame-start', () => {
+    const room = currentRoom || 'lobby';
+    if (!socket.rooms.has(room)) return;
+    socket.to(room).emit('frame-start', { from: currentNick || 'anonymous' });
+  });
+  socket.on('frame', (payload) => {
+    const room = currentRoom || 'lobby';
+    if (!socket.rooms.has(room)) return;
+    const data = payload && payload.data;
+    if (typeof data !== 'string' || data.length < 40) return;
+    socket.to(room).emit('frame', { from: currentNick || 'anonymous', data });
+  });
+  socket.on('frame-stop', () => {
+    const room = currentRoom || 'lobby';
+    if (!socket.rooms.has(room)) return;
+    socket.to(room).emit('frame-stop', { from: currentNick || 'anonymous' });
+  });
+  // A viewer joined while someone shares: ask the sharer to stream frames.
   socket.on('join', () => {
     socket.to(currentRoom || 'lobby').emit('viewer-joined', { from: currentNick });
   });

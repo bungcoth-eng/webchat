@@ -30,6 +30,8 @@
   const shareStopBtn = $('shareStopBtn');
   const shareRetryBtn = $('shareRetryBtn');
   const shareUnmuteBtn = $('shareUnmuteBtn');
+  const shareCanvas = $('shareCanvas');
+  const shareImg = new Image();
   const membersList = $('membersList');
   const membersPanel = $('membersPanel');
   const pttBtn = $('pttBtn');
@@ -76,6 +78,13 @@
     sharePc: null,
     sharePeerActive: false,
     sharePendingIce: [],
+    // Frame-relay mode (reliable fallback)
+    frameMode: false,
+    framePeerActive: false,
+    frameTimer: null,
+    frameSending: false,
+    frameCanvas: null,
+    frameVideo: null,
     // Pending ICE for the voice call (queued until remoteDescription exists)
     callPendingIce: [],
     // Typing indicator state
@@ -580,9 +589,41 @@
     // A newcomer entered the room while we are sharing: re-offer to them so
     // they can see the live stream too.
     socket.on('viewer-joined', function () {
-      if (state.shareActive) {
+      if (state.shareActive && state.frameMode) {
+        socket.emit('frame-start', { room: state.room });
+      } else if (state.shareActive) {
         renegotiateShare();
       }
+    });
+
+    // --- Frame-relay screen share (reliable through any NAT) ---
+    socket.on('frame-start', function (payload) {
+      state.framePeerActive = true;
+      showShareStage(false);
+      setShareStatus((payload && payload.from ? payload.from : '?') + ' กำลังแชร์หน้าจอ...');
+      setDiag('กำลังรับภาพ...');
+    });
+
+    socket.on('frame', function (payload) {
+      if (!payload || !payload.data) return;
+      const img = shareImg;
+      if (!img) return;
+      img.onload = function () {
+        const canvas = shareCanvas;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        canvas.width = img.naturalWidth || 1280;
+        canvas.height = img.naturalHeight || 720;
+        ctx.drawImage(img, 0, 0);
+        showShareStage(false);
+      };
+      img.src = 'data:image/jpeg;base64,' + payload.data;
+    });
+
+    socket.on('frame-stop', function () {
+      state.framePeerActive = false;
+      setShareStatus('การแชร์จบแล้ว / Đã dừng chia sẻ');
+      setDiag('');
     });
 
     // --- WebRTC call signaling ---
@@ -1267,20 +1308,42 @@
       state.shareActive = true;
       shareBtn.classList.add('in-call');
 
-      // Show local preview
+      // Local preview.
       if (shareVideo) {
         shareVideo.srcObject = stream;
         shareVideo.muted = true;
         showShareStage(true);
+        shareVideo.play().catch(function () {});
       }
 
       // If the user stops sharing via the browser bar, clean up.
       stream.getVideoTracks()[0].onended = () => stopScreenShare();
 
+      // Primary path: frame relay (always connects through any NAT).
+      const videoEl = document.createElement('video');
+      videoEl.muted = true;
+      videoEl.playsInline = true;
+      videoEl.srcObject = stream;
+      await videoEl.play().catch(function () {});
+      const track = stream.getVideoTracks()[0];
+      const settings = track.getSettings ? track.getSettings() : {};
+      const canvas = document.createElement('canvas');
+      canvas.width = settings.width || 1280;
+      canvas.height = settings.height || 720;
+      state.frameCanvas = canvas;
+      state.frameVideo = videoEl;
+      state.frameMode = true;
+
       if (state.socket && state.room) {
-        state.socket.emit('share-start', { room: state.room });
+        state.socket.emit('frame-start', { room: state.room });
       }
-      await buildShareOffer();
+      if (shareCanvas) {
+        shareCanvas.classList.remove('hidden');
+        if (shareVideo) shareVideo.classList.add('hidden');
+      }
+      startFrameLoop();
+      setShareStatus('🖥️ กำลังแชร์หน้าจอ / Đang chia sẻ');
+      setDiag('กำลังส่งภาพ...');
     } catch (e) {
       if (e && e.name !== 'NotAllowedError') {
         console.warn('[share] start failed:', e);
@@ -1288,6 +1351,41 @@
       state.shareActive = false;
       shareBtn.classList.remove('in-call');
     }
+  }
+
+  // Capture the shared screen as JPEG frames and stream them over the socket.
+  function startFrameLoop() {
+    stopFrameLoop();
+    state.frameTimer = setInterval(function () {
+      if (!state.frameMode || state.frameSending) return;
+      const v = state.frameVideo;
+      const c = state.frameCanvas;
+      if (!v || !c || v.readyState < 2) return;
+      const ctx = c.getContext('2d');
+      // Downscale for bandwidth: cap width at 1280.
+      const scale = Math.min(1, 1280 / (c.width || 1280));
+      const w = Math.round((c.width || 1280) * scale);
+      const h = Math.round((c.height || 720) * scale);
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      ctx.drawImage(v, 0, 0, w, h);
+      const data = c.toDataURL('image/jpeg', 0.55).split(',')[1];
+      if (data && state.socket) {
+        state.frameSending = true;
+        state.socket.emit('frame', { room: state.room, data: data }, function () {
+          state.frameSending = false;
+        });
+        // Safety: never stay stuck if an ack is lost.
+        setTimeout(function () { state.frameSending = false; }, 300);
+      }
+    }, 120);
+  }
+
+  function stopFrameLoop() {
+    if (state.frameTimer) {
+      clearInterval(state.frameTimer);
+      state.frameTimer = null;
+    }
+    state.frameSending = false;
   }
 
   // (Re)create the peer connection and send a fresh offer to viewers.
@@ -1314,6 +1412,12 @@
   }
 
   function stopScreenShare() {
+    stopFrameLoop();
+    state.frameMode = false;
+    if (state.frameVideo) {
+      state.frameVideo.srcObject = null;
+      state.frameVideo = null;
+    }
     if (state.shareStream) {
       state.shareStream.getTracks().forEach((t) => t.stop());
     }
@@ -1325,14 +1429,18 @@
       state.sharePc = null;
     }
     if (state.socket && state.room) {
+      state.socket.emit('frame-stop', { room: state.room });
       state.socket.emit('share-stop', { room: state.room });
     }
     if (shareStage) shareStage.classList.add('hidden');
     if (shareVideo) shareVideo.srcObject = null;
+    if (shareCanvas) shareCanvas.classList.add('hidden');
+    setDiag('');
   }
 
   function stopRemoteShare() {
     state.sharePeerActive = false;
+    state.framePeerActive = false;
     if (state.sharePc && !state.shareActive) {
       try { state.sharePc.close(); } catch (e) {}
       state.sharePc = null;
@@ -1340,6 +1448,7 @@
     if (!state.shareActive) {
       if (shareStage) shareStage.classList.add('hidden');
       if (shareVideo) shareVideo.srcObject = null;
+      if (shareCanvas) shareCanvas.classList.add('hidden');
     }
   }
 
